@@ -18,6 +18,7 @@ FuniHub (bot CoreNotifications); que devuelva True significa encolado, no leído
 from __future__ import annotations
 
 import json
+import logging
 import os
 import shutil
 import subprocess
@@ -31,6 +32,7 @@ DEFAULT_CHANNEL = "@eanzuola"  # mensaje directo; se cambia con FUNI_SLACK_CHANN
 CLAUDE_CREDENTIALS = Path.home() / ".claude" / ".credentials.json"
 SERVICE_ENV = Path(__file__).resolve().parents[2] / "M4-Tracker" / ".env"
 MAX_CHARS = 3900
+_log = logging.getLogger(__name__)   # por qué no salió un aviso (nunca el token ni el mensaje)
 
 
 def _personal_session() -> tuple[str | None, bool]:
@@ -52,8 +54,10 @@ def _renew_personal_session() -> None:
     if exe:
         try:
             subprocess.run([exe, "mcp", "list"], capture_output=True, timeout=90, check=False)
-        except (OSError, subprocess.TimeoutExpired):
-            pass
+        except (OSError, subprocess.TimeoutExpired) as e:
+            _log.warning("FuniHub: no se pudo renovar la sesión personal (%s)", type(e).__name__)
+    else:
+        _log.warning("FuniHub: no se pudo renovar la sesión personal (no se encuentra `claude` en el PATH)")
 
 
 def _service_token() -> str | None:
@@ -78,6 +82,8 @@ def _tokens():
         token, expired = _personal_session()
     if token and not expired:
         yield token
+    else:
+        _log.warning("FuniHub: sesión personal caducada o ausente; se prueba la clave de servicio")
     service = _service_token()
     if service:
         yield service
@@ -91,7 +97,8 @@ def _post(token: str, channel: str, message: str) -> bool:
     try:
         with urllib.request.urlopen(request, timeout=30) as response:
             return response.status < 300
-    except (urllib.error.URLError, OSError):  # 401/403 (sin permiso o caducado), red caída
+    except (urllib.error.URLError, OSError) as e:  # 401/403 (sin permiso o caducado), red caída
+        _log.warning("FuniHub no aceptó el aviso: %s", getattr(e, "code", None) or getattr(e, "reason", None) or e)
         return False
 
 
